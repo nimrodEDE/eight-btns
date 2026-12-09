@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { CARD_COLORS } from "./ButtonCard";
+import TableViewer from "./TableViewer";
 
 export default function ExpandOverlay({ button, index, startRect, onClose }) {
   const color = CARD_COLORS[index % CARD_COLORS.length];
@@ -183,6 +184,19 @@ export default function ExpandOverlay({ button, index, startRect, onClose }) {
                 </p>
               ))}
             </div>
+
+            {/* Tables */}
+            {button.tables?.filter(t => t && t.sheets).length > 0 && (
+              <div
+                className="animate-slide-in mt-10 space-y-6"
+                style={{ animationDelay: button.image ? "500ms" : "450ms" }}
+              >
+                <h3 className="text-lg font-semibold text-white">טבלאות</h3>
+                {button.tables.filter(t => t && t.sheets).map((table, i) => (
+                  <TableViewer key={i} table={table} accent={color.accent} />
+                ))}
+              </div>
+            )}
 
             {/* PDFs */}
             {button.pdfs?.filter(p => p && p.data).length > 0 && (

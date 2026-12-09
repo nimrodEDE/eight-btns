@@ -2,8 +2,30 @@ import { useState, useRef } from "react";
 import { resetData } from "../data/dataManager";
 import { CARD_COLORS } from "../components/ButtonCard";
 import BackButton from "../components/BackButton";
+import { isSpreadsheet, parseSpreadsheet, SPREADSHEET_ACCEPT } from "../data/excelParser";
 
-const MAX_PDFS = 3;
+const MAX_PDFS = 10;
+const MAX_TABLES = 10;
+
+function readPdf(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: file.name, data: reader.result });
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function readTable(file) {
+  try {
+    const sheets = await parseSpreadsheet(file);
+    return { name: file.name, sheets };
+  } catch (err) {
+    console.error(err);
+    alert(`לא ניתן לקרוא את הקובץ "${file.name}". יש לשמור אותו כ-xlsx או csv.`);
+    return null;
+  }
+}
 
 const ADMIN_USER = "admin";
 const ADMIN_PASS = "1234";
@@ -120,6 +142,7 @@ export default function AdminPage({ data, setData }) {
       text: "תוכן הכפתור...",
       image: "",
       pdfs: [],
+      tables: [],
     };
     setData({ ...data, buttons: [...data.buttons, newButton] });
     setEditingId(newButton.id);
@@ -265,9 +288,27 @@ export default function AdminPage({ data, setData }) {
                       onChange={(v) => handleFieldChange(button.id, "image", v)}
                       placeholder="https://example.com/image.jpg"
                     />
-                    <PdfDropZone
-                      pdfs={button.pdfs || []}
+                    <FileDropZone
+                      label="קבצי PDF"
+                      icon="&#128196;"
+                      hint="גררו קבצי PDF לכאן או לחצו לבחירה"
+                      accept="application/pdf"
+                      max={MAX_PDFS}
+                      filter={(f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name)}
+                      read={readPdf}
+                      items={(button.pdfs || []).filter((p) => p && p.data)}
                       onChange={(pdfs) => handleFieldChange(button.id, "pdfs", pdfs)}
+                    />
+                    <FileDropZone
+                      label="טבלאות אקסל / CSV"
+                      icon="&#128202;"
+                      hint="גררו קבצי Excel (xlsx) או CSV לכאן או לחצו לבחירה"
+                      accept={SPREADSHEET_ACCEPT}
+                      max={MAX_TABLES}
+                      filter={isSpreadsheet}
+                      read={readTable}
+                      items={(button.tables || []).filter((t) => t && t.sheets)}
+                      onChange={(tables) => handleFieldChange(button.id, "tables", tables)}
                     />
                     <button
                       onClick={handleSaveButton}
@@ -296,30 +337,28 @@ export default function AdminPage({ data, setData }) {
   );
 }
 
-function PdfDropZone({ pdfs, onChange }) {
+function FileDropZone({ label, icon, hint, accept, max, filter, read, items, onChange }) {
   const [dragging, setDragging] = useState(false);
+  const [busy, setBusy] = useState(false);
   const fileInputRef = useRef(null);
 
-  function readFile(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve({ name: file.name, data: reader.result });
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  }
-
   async function addFiles(files) {
-    const pdfFiles = Array.from(files).filter(f => f.type === "application/pdf");
-    if (pdfFiles.length === 0) return;
+    const valid = Array.from(files).filter(filter);
+    if (valid.length === 0) return;
 
-    const currentPdfs = pdfs.filter(p => p && p.data);
-    const slotsLeft = MAX_PDFS - currentPdfs.length;
+    const slotsLeft = max - items.length;
     if (slotsLeft <= 0) return;
+    if (valid.length > slotsLeft) {
+      alert(`ניתן להוסיף עד ${max} קבצים. נוספו רק ${slotsLeft} הראשונים.`);
+    }
 
-    const toAdd = pdfFiles.slice(0, slotsLeft);
-    const results = await Promise.all(toAdd.map(readFile));
-    onChange([...currentPdfs, ...results]);
+    setBusy(true);
+    try {
+      const results = await Promise.all(valid.slice(0, slotsLeft).map(read));
+      onChange([...items, ...results.filter(Boolean)]);
+    } finally {
+      setBusy(false);
+    }
   }
 
   function handleDrop(e) {
@@ -333,44 +372,70 @@ function PdfDropZone({ pdfs, onChange }) {
     setDragging(true);
   }
 
-  function handleDragLeave() {
-    setDragging(false);
-  }
-
   function handleFileInput(e) {
     addFiles(e.target.files);
     e.target.value = "";
   }
 
   function handleRemove(index) {
-    const updated = pdfs.filter((_, i) => i !== index);
+    onChange(items.filter((_, i) => i !== index));
+  }
+
+  function handleMove(index, dir) {
+    const target = index + dir;
+    if (target < 0 || target >= items.length) return;
+    const updated = [...items];
+    [updated[index], updated[target]] = [updated[target], updated[index]];
     onChange(updated);
   }
 
-  const activePdfs = pdfs.filter(p => p && p.data);
-  const canAdd = activePdfs.length < MAX_PDFS;
+  const canAdd = items.length < max;
 
   return (
     <div>
       <label className="mb-1.5 block text-sm text-slate-400">
-        קבצי PDF (עד {MAX_PDFS})
+        {label} (עד {max})
       </label>
 
-      {activePdfs.length > 0 && (
+      {items.length > 0 && (
         <div className="mb-3 space-y-2">
-          {activePdfs.map((pdf, i) => (
+          {items.map((item, i) => (
             <div
               key={i}
-              className="flex items-center justify-between rounded-lg border border-white/10 bg-surface-light px-4 py-2.5"
+              className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-surface-light px-4 py-2.5"
             >
-              <span className="truncate text-sm text-white">{pdf.name}</span>
-              <button
-                type="button"
-                onClick={() => handleRemove(i)}
-                className="mr-2 text-sm text-red-400/70 transition-colors hover:text-red-400"
-              >
-                הסר
-              </button>
+              <span className="truncate text-sm text-white">{item.name}</span>
+              <div className="flex shrink-0 items-center gap-3">
+                {items.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleMove(i, -1)}
+                      disabled={i === 0}
+                      className="text-sm text-slate-400 transition-colors hover:text-white disabled:opacity-30"
+                      title="הזז למעלה"
+                    >
+                      &#8593;
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMove(i, 1)}
+                      disabled={i === items.length - 1}
+                      className="text-sm text-slate-400 transition-colors hover:text-white disabled:opacity-30"
+                      title="הזז למטה"
+                    >
+                      &#8595;
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleRemove(i)}
+                  className="text-sm text-red-400/70 transition-colors hover:text-red-400"
+                >
+                  הסר
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -380,7 +445,7 @@ function PdfDropZone({ pdfs, onChange }) {
         <div
           onDrop={handleDrop}
           onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
+          onDragLeave={() => setDragging(false)}
           onClick={() => fileInputRef.current?.click()}
           className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors ${
             dragging
@@ -388,17 +453,15 @@ function PdfDropZone({ pdfs, onChange }) {
               : "border-white/10 hover:border-white/25"
           }`}
         >
-          <span className="mb-1 text-2xl text-slate-400">&#128196;</span>
-          <span className="text-sm text-slate-400">
-            גררו קבצי PDF לכאן או לחצו לבחירה
-          </span>
+          <span className="mb-1 text-2xl text-slate-400">{icon}</span>
+          <span className="text-sm text-slate-400">{busy ? "טוען..." : hint}</span>
           <span className="mt-1 text-xs text-slate-500">
-            ({activePdfs.length}/{MAX_PDFS})
+            ({items.length}/{max})
           </span>
           <input
             ref={fileInputRef}
             type="file"
-            accept="application/pdf"
+            accept={accept}
             multiple
             onChange={handleFileInput}
             className="hidden"

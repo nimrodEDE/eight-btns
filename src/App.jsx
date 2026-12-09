@@ -6,11 +6,21 @@ import HomePage from "./pages/HomePage";
 import AdminPage from "./pages/AdminPage";
 
 export default function App() {
-  const [data, setData] = useState(() => loadData());
+  const [data, setData] = useState(null);
 
   useEffect(() => {
-    saveData(data);
+    loadData().then(setData);
+  }, []);
+
+  useEffect(() => {
+    if (!data) return;
+    const timer = setTimeout(() => saveData(data), 300);
+    return () => clearTimeout(timer);
   }, [data]);
+
+  if (!data) {
+    return <Particles count={25} />;
+  }
 
   return (
     <>
